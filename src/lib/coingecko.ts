@@ -20,6 +20,14 @@
 //     through the Vite proxy instead (server-to-server, no Origin), so
 //     they hit the public CoinGecko API directly, exactly as before.
 //
+//     Path difference (verified Dec 10, 2026): GeckoTerminal's API has NO
+//     `/onchain/` segment — its endpoints live at
+//     `/networks/{network}/...`, while CoinGecko v3 Onchain endpoints live
+//     at `/onchain/networks/{network}/...`. Sending the CoinGecko path to
+//     GeckoTerminal returns 404 (the live site hit exactly this on Dec 10).
+//     `cgFetch` strips the leading `/onchain` when the base is
+//     GeckoTerminal, so every onchain call site keeps the CoinGecko path.
+//
 // The Analyst key from the hackathon access form is a Pro-style key, so it
 // goes on the pro base with the x-cg-pro-api-key header. A free Demo key
 // goes on the public base with x-cg-demo-api-key. Both are auto-detected
@@ -141,8 +149,8 @@ export interface OhlcvPoint {
 // ---------------------------------------------------------------- errors
 
 export class NeedsApiKeyError extends Error {
-  constructor(endpoint: string) {
-    super(`This endpoint needs a CoinGecko API key: ${endpoint}`);
+  constructor(endpoint: string, source = 'CoinGecko') {
+    super(`This endpoint needs a ${source} API key: ${endpoint}`);
     this.name = 'NeedsApiKeyError';
   }
 }
@@ -180,21 +188,29 @@ function cacheSet(key: string, data: unknown) {
 // ---------------------------------------------------------------- fetch
 
 async function cgFetch<T>(path: string, ttlMs = 60_000, base?: string): Promise<T> {
-  const cached = cacheGet<T>(path, ttlMs);
+  const resolvedBase = base ?? getApiBase();
+  // GeckoTerminal has no `/onchain/` segment in its paths (see header
+  // note); strip it so the CoinGecko-shaped call sites work unchanged.
+  const effectivePath =
+    resolvedBase === GECKO_TERMINAL_BASE && path.startsWith('/onchain/')
+      ? path.slice('/onchain'.length)
+      : path;
+  const url = `${resolvedBase}${effectivePath}`;
+  const label = resolvedBase.includes('geckoterminal.com') ? 'GeckoTerminal' : 'CoinGecko';
+  const cached = cacheGet<T>(url, ttlMs);
   if (cached) return cached;
-  const url = `${base ?? getApiBase()}${path}`;
   const res = await fetch(url, { headers: { accept: 'application/json', ...getApiKeyHeader() } });
   if (res.status === 401 || res.status === 403) {
-    throw new NeedsApiKeyError(path);
+    throw new NeedsApiKeyError(effectivePath, label);
   }
   if (res.status === 429) {
     throw new RateLimitError();
   }
   if (!res.ok) {
-    throw new Error(`CoinGecko request failed (${res.status}): ${path}`);
+    throw new Error(`${label} request failed (${res.status}): ${effectivePath}`);
   }
   const json = (await res.json()) as T;
-  cacheSet(path, json);
+  cacheSet(url, json);
   return json;
 }
 
