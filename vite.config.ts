@@ -9,7 +9,9 @@ export default defineConfig(({ mode }) => {
   // never has to reach api.coingecko.com directly (sandbox egress can be
   // flaky for browser traffic). The proxy target follows the key: with a
   // key it proxies to the Pro API, without one to the public API.
-  // In production the app calls CoinGecko directly (the API allows CORS).
+  // In production the app calls CoinGecko directly for prices and
+  // GeckoTerminal for onchain pool data when keyless (both allow CORS);
+  // with a key, everything goes to the Pro API.
   // Node's proxy must be told to use the VM egress proxy explicitly,
   // otherwise TLS to CoinGecko fails inside the sandbox.
   const proxyUrl =
