@@ -156,10 +156,11 @@ export default function App() {
           <main className="main">
             {apiMode === 'keyless' && (
               <div className="callout warn">
-                Running keyless on the public CoinGecko API: trending pools, token info and prices
-                work. Pool detail, top pools for a token and price history need the Analyst API key
-                (add it to <code>.env</code> as <code>VITE_COINGECKO_API_KEY</code>). Nothing here is
-                mocked: every number comes from the live API.
+                Running keyless: pool data comes from GeckoTerminal, CoinGecko&apos;s onchain data
+                service, and prices from the public CoinGecko API. Add the Analyst key to{' '}
+                <code>.env</code> as <code>VITE_COINGECKO_API_KEY</code> to route everything
+                through the CoinGecko Pro API instead. Nothing here is mocked: every number comes
+                from a live API.
               </div>
             )}
 
