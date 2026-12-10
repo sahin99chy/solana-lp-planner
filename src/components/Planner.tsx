@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import {
   NeedsApiKeyError,
-  getApiMode,
   getPoolOhlcv,
   type OhlcvPoint,
   type Pool,
@@ -93,14 +92,10 @@ export default function Planner({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pool.address]);
 
-  // Price history: only available with an API key.
+  // Price history: loads in both modes now — keyless via GeckoTerminal,
+  // keyed via the CoinGecko Pro API (see src/lib/coingecko.ts).
   useEffect(() => {
     let cancelled = false;
-    if (getApiMode() === 'keyless') {
-      setOhlcvState('needs-key');
-      setOhlcv(null);
-      return;
-    }
     setOhlcvState('loading');
     getPoolOhlcv(pool.address, 'day', 1, 30)
       .then((data) => {
@@ -172,9 +167,8 @@ export default function Planner({
           <h3 style={{ fontSize: 14, margin: '18px 0 10px' }}>Price history (30 days)</h3>
           {ohlcvState === 'needs-key' && (
             <div className="callout warn">
-              Daily price history needs a CoinGecko API key. In keyless mode the planner uses the
-              observed 24h move below as the scenario. Add your Analyst key to <code>.env</code> to
-              unlock history, pool search and top pools.
+              Daily price history needs a CoinGecko API key. The live API refused this request;
+              in the meantime the planner uses the observed 24h move below as the scenario.
             </div>
           )}
           {ohlcvState === 'loading' && <p className="loading">Loading price history…</p>}
