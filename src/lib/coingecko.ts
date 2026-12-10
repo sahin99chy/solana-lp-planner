@@ -1,20 +1,33 @@
 // CoinGecko API client for the LP Planner.
 //
-// Works in two modes:
-//   - Keyless (public API): trending pools, token info and simple prices work.
-//     Pool detail, token top pools, OHLCV and dex list return 401 without a key.
-//   - With a key (VITE_COINGECKO_API_KEY): the full endpoint set is used.
-//     Set VITE_COINGECKO_API_BASE to override the base URL; by default a key
-//     uses https://pro-api.coingecko.com/api/v3 and no key uses
-//     https://api.coingecko.com/api/v3.
+// Two modes:
+//   - With a key (VITE_COINGECKO_API_KEY): the full endpoint set on the
+//     CoinGecko Pro API (https://pro-api.coingecko.com/api/v3). Set
+//     VITE_COINGECKO_API_BASE to override the base URL.
+//   - Keyless: prices come from the public CoinGecko API
+//     (https://api.coingecko.com/api/v3), which answers browser calls.
+//     Onchain pool data (trending pools, pool detail, token top pools,
+//     OHLCV, DEX list) does NOT: CoinGecko's v3 Onchain endpoints return
+//     401 to browser-origin requests without a key (a curl with no Origin
+//     header gets 200; the same request with
+//     Origin: https://sahin99chy.github.io gets 401 — verified Dec 10,
+//     2026). A browser always sends Origin on cross-origin fetches, so
+//     there is no client-side way around it. Keyless onchain calls
+//     therefore go to GeckoTerminal
+//     (https://api.geckoterminal.com/api/v2), CoinGecko's own onchain data
+//     service: same pool index, same JSON:API response shape, no key,
+//     and it answers browser-origin requests. In dev the onchain calls go
+//     through the Vite proxy instead (server-to-server, no Origin), so
+//     they hit the public CoinGecko API directly, exactly as before.
 //
 // The Analyst key from the hackathon access form is a Pro-style key, so it
 // goes on the pro base with the x-cg-pro-api-key header. A free Demo key
 // goes on the public base with x-cg-demo-api-key. Both are auto-detected
-// from the base URL.
+// from the base URL. The key is never baked into a public build.
 
 const PUBLIC_BASE = 'https://api.coingecko.com/api/v3';
 const PRO_BASE = 'https://pro-api.coingecko.com/api/v3';
+const GECKO_TERMINAL_BASE = 'https://api.geckoterminal.com/api/v2';
 
 export type ApiMode = 'keyless' | 'key';
 
@@ -34,6 +47,14 @@ export function getApiBase(): string {
   // has to reach CoinGecko directly. In production, call CoinGecko directly.
   if (import.meta.env.DEV) return '/cg-api';
   return resolveKeyBase();
+}
+
+/** Base URL for onchain pool calls. Keyed builds use the CoinGecko Pro API;
+ *  keyless production builds use GeckoTerminal (see the header note); dev
+ *  uses the Vite proxy so the browser never calls CoinGecko directly. */
+export function getOnchainBase(): string {
+  if (import.meta.env.DEV) return '/cg-api';
+  return getApiMode() === 'key' ? resolveKeyBase() : GECKO_TERMINAL_BASE;
 }
 
 function getApiKeyHeader(): Record<string, string> {
@@ -158,10 +179,10 @@ function cacheSet(key: string, data: unknown) {
 
 // ---------------------------------------------------------------- fetch
 
-async function cgFetch<T>(path: string, ttlMs = 60_000): Promise<T> {
+async function cgFetch<T>(path: string, ttlMs = 60_000, base?: string): Promise<T> {
   const cached = cacheGet<T>(path, ttlMs);
   if (cached) return cached;
-  const url = `${getApiBase()}${path}`;
+  const url = `${base ?? getApiBase()}${path}`;
   const res = await fetch(url, { headers: { accept: 'application/json', ...getApiKeyHeader() } });
   if (res.status === 401 || res.status === 403) {
     throw new NeedsApiKeyError(path);
@@ -244,18 +265,20 @@ function parsePool(raw: RawPool, included: Array<RawToken | RawDex> = []): Pool 
 
 // ---------------------------------------------------------------- endpoints
 
-/** Trending pools on Solana. Works keyless. Returns the top trending pools. */
+/** Trending pools on Solana. Keyless: GeckoTerminal. Keyed: CoinGecko Pro API.
+ *  Returns the top trending pools. */
 export async function getTrendingPools(): Promise<Pool[]> {
   const res = await cgFetch<PoolListResponse>(
     '/onchain/networks/solana/trending_pools?include=base_token,quote_token,dex',
     60_000,
+    getOnchainBase(),
   );
   return res.data.map((p) => parsePool(p, res.included ?? []));
 }
 
-/** Token info by mint address. Works keyless. */
+/** Token info by mint address. Keyless: GeckoTerminal. Keyed: CoinGecko Pro API. */
 export async function getToken(address: string): Promise<TokenInfo> {
-  const res = await cgFetch<{ data: RawToken }>(`/onchain/networks/solana/tokens/${address}`, 300_000);
+  const res = await cgFetch<{ data: RawToken }>(`/onchain/networks/solana/tokens/${address}`, 300_000, getOnchainBase());
   const a = res.data.attributes;
   return {
     id: res.data.id,
@@ -268,25 +291,27 @@ export async function getToken(address: string): Promise<TokenInfo> {
   };
 }
 
-/** Top pools for a token, sorted by 24h volume. Needs an API key. */
+/** Top pools for a token, sorted by 24h volume. Keyless: GeckoTerminal. Keyed: CoinGecko Pro API. */
 export async function getTokenPools(address: string, page = 1): Promise<Pool[]> {
   const res = await cgFetch<PoolListResponse>(
     `/onchain/networks/solana/tokens/${address}/pools?include=base_token,quote_token,dex&sort=h24_volume_usd_desc&page=${page}`,
     60_000,
+    getOnchainBase(),
   );
   return res.data.map((p) => parsePool(p, res.included ?? []));
 }
 
-/** Single pool detail. Needs an API key. */
+/** Single pool detail. Keyless: GeckoTerminal. Keyed: CoinGecko Pro API. */
 export async function getPool(address: string): Promise<Pool> {
   const res = await cgFetch<{ data: RawPool; included?: Array<RawToken | RawDex> }>(
     `/onchain/networks/solana/pools/${address}?include=base_token,quote_token,dex`,
     60_000,
+    getOnchainBase(),
   );
   return parsePool(res.data, res.included ?? []);
 }
 
-/** OHLCV history for a pool. Needs an API key. */
+/** OHLCV history for a pool. Keyless: GeckoTerminal. Keyed: CoinGecko Pro API. */
 export async function getPoolOhlcv(
   address: string,
   timeframe: 'day' | 'hour' | 'minute' = 'day',
@@ -298,6 +323,7 @@ export async function getPoolOhlcv(
   }>(
     `/onchain/networks/solana/pools/${address}/ohlcv/${timeframe}?aggregate=${aggregate}&limit=${limit}&currency=usd`,
     300_000,
+    getOnchainBase(),
   );
   return res.data.attributes.ohlcv_list.map(([timestamp, open, high, low, close, volume]) => ({
     timestamp,
@@ -322,8 +348,8 @@ export async function getSimplePrices(addresses: string[]): Promise<Record<strin
   return out;
 }
 
-/** DEX list on Solana. Needs an API key. */
+/** DEX list on Solana. Keyless: GeckoTerminal. Keyed: CoinGecko Pro API. */
 export async function getDexes(): Promise<DexInfo[]> {
-  const res = await cgFetch<{ data: RawDex[] }>('/onchain/networks/solana/dexes', 600_000);
+  const res = await cgFetch<{ data: RawDex[] }>('/onchain/networks/solana/dexes', 600_000, getOnchainBase());
   return res.data.map((d) => ({ id: d.id, name: d.attributes.name, image_url: d.attributes.image_url }));
 }
