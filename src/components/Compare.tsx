@@ -180,7 +180,7 @@ export default function Compare({
         </div>
         <p style={{ fontSize: 12, color: 'var(--faint)', marginTop: 10 }}>
           {fmtSignedPct(priceMove / 100)} price move assumed for all pools. Pick from the current
-          trending list; with an API key, top pools for any token can be added from the planner.
+          trending list.
         </p>
       </div>
     </div>
